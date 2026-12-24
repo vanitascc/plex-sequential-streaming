@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Plex Sequential Streaming</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⏬</text></svg>">
+<style>
+  :root { --bg: #111317; --panel: #1b1e24; --panel2: #23272f; --text: #e8e9ec; --muted: #9097a3;
+    --accent: #e5a00d; --accent2: #f5c04a; --bad: #e5534b; --line: #2d323c; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: grid; place-items: center; padding: 20px;
+    background: radial-gradient(1200px 600px at 50% -10%, #e5a00d14, transparent), var(--bg); }
+  .box { width: 100%; max-width: 380px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+    padding: 32px 28px; text-align: center; box-shadow: 0 20px 60px #0007; }
+  .logo { display: inline-flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .logo .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 14px var(--accent); }
+  h1 { font-size: 22px; margin: 0; }
+  p.sub { color: var(--muted); margin: 4px 0 26px; font-size: 14px; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 10px; width: 100%; padding: 12px 16px; }
+  .plex { background: var(--accent); color: #1a1300; font-weight: 700; display: flex; gap: 10px; align-items: center; justify-content: center; }
+  .plex:hover { background: var(--accent2); }
+  .plex:disabled { opacity: .7; cursor: default; }
+  .plex svg { width: 20px; height: 20px; }
+  .or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 22px 0 16px; }
+  .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  input { font: inherit; width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--panel2); color: var(--text); margin-bottom: 10px; }
+  .pw { background: var(--panel2); color: var(--text); }
+  .pw:hover { background: #2d323c; }
+  .err { color: var(--bad); font-size: 14px; margin-top: 14px; min-height: 1em; }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 14px; min-height: 1em; }
+  .spin { width: 16px; height: 16px; border: 2px solid #1a130055; border-top-color: #1a1300; border-radius: 50%;
+    animation: sp .8s linear infinite; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="logo"><span class="dot"></span><h1>Plex Sequential Streaming</h1></div>
+  <p class="sub">Watch while it downloads</p>
+
+  <div id="plexWrap" hidden>
+    <button class="plex" id="plexBtn">
+      <svg viewBox="0 0 24 24"><path fill="currentColor" d="M11.643 0H4.68l7.679 12L4.68 24h6.963l7.677-12z"/></svg>
+      <span>Sign in with Plex</span>
+    </button>
+  </div>
+
+  <div id="pwWrap" hidden>
+    <div class="or" id="orLine" hidden>or</div>
+    <form id="pwForm">
+      <input type="password" id="pw" placeholder="Password" autocomplete="current-password">
+      <button class="pw" type="submit">Sign in with password</button>
+    </form>
+  </div>
+
+  <div class="hint" id="hint"></div>
+  <div class="err" id="err"></div>
+</div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const err = m => { $("#err").textContent = m || ""; };
+const hint = m => { $("#hint").textContent = m || ""; };
+const done = () => { sessionStorage.removeItem("pss:pin"); location.replace("/"); };
+
+async function j(url, opts = {}) {
+  const r = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opts });
+  const b = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(b.error || ("HTTP " + r.status));
+  return b;
+}
+
+let polling = false;
+async function pollPin(id, popup) {
+  if (polling) return; polling = true;
+  const btn = $("#plexBtn");
+  btn.disabled = true; btn.querySelector("span").textContent = "Waiting for Plex…";
+  hint("Finish signing in on the Plex page.");
+  const started = Date.now();
+  try {
+    while (Date.now() - started < 10 * 60 * 1000) {
+      const r = await j(`/auth/plex/pin/${id}`);
+      if (r.ok) { if (popup && !popup.closed) popup.close(); hint(`Welcome, ${r.user.name}!`); return done(); }
+      if (popup && popup.closed && Date.now() - started > 3000) {
+        // popup closed: check a couple more times (Plex may close it right after approving)
+        for (let i = 0; i < 3; i++) { await new Promise(r => setTimeout(r, 1000)); const r2 = await j(`/auth/plex/pin/${id}`); if (r2.ok) return done(); }
+        throw new Error("Sign-in window was closed.");
+      }
+      await new Promise(r => setTimeout(r, 1500));
+    }
+    throw new Error("Sign-in timed out.");
+  } catch (e) {
+    err(e.message); hint("");
+    sessionStorage.removeItem("pss:pin");
+    btn.disabled = false; btn.querySelector("span").textContent = "Sign in with Plex";
+  } finally { polling = false; }
+}
+
+$("#plexBtn").onclick = async () => {
+  err("");
+  // open the popup synchronously so browsers don't block it
+  const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const popup = mobile ? null : window.open("", "plexauth", "width=600,height=720");
+  if (popup) popup.document.write('<p style="font-family:sans-serif;padding:20px">Opening Plex…</p>');
+  try {
+    const pin = await j("/auth/plex/pin", { method: "POST", body: JSON.stringify({ forward: location.origin + "/login?plex=1" }) });
+    sessionStorage.setItem("pss:pin", pin.id);
+    if (popup && !popup.closed) { popup.location = pin.url; pollPin(pin.id, popup); }
+    else location.href = pin.url;      // same-tab flow; Plex sends us back to /login?plex=1
+  } catch (e) { if (popup) popup.close(); err(e.message); }
+};
+
+$("#pwForm").onsubmit = async e => {
+  e.preventDefault(); err("");
+  try { await j("/auth/password", { method: "POST", body: JSON.stringify({ password: $("#pw").value }) }); done(); }
+  catch (e2) { err(e2.message); $("#pw").select(); }
+};
+
+(async () => {
+  const m = await j("/auth/methods").catch(() => ({ plex: true, password: false }));
+  $("#plexWrap").hidden = !m.plex;
+  $("#pwWrap").hidden = !m.password;
+  $("#orLine").hidden = !(m.plex && m.password);
+  if (!m.plex && m.password) $("#pw").focus();
+  // coming back from the same-tab Plex flow
+  const pending = sessionStorage.getItem("pss:pin");
+  if (pending && new URLSearchParams(location.search).has("plex")) pollPin(+pending, null);
+})();
+</script>
+</body>
+</html>

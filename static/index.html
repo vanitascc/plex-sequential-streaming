@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plex Sequential Streaming</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⏬</text></svg>">
+<style>
+  :root {
+    --bg: #111317; --panel: #1b1e24; --panel2: #23272f; --text: #e8e9ec; --muted: #9097a3;
+    --accent: #e5a00d; --accent2: #f5c04a; --ok: #3fb67b; --bad: #e5534b; --line: #2d323c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: inherit; text-decoration: none; }
+  button { font: inherit; color: inherit; cursor: pointer; border: 0; border-radius: 8px;
+    background: var(--panel2); padding: 8px 14px; }
+  button:hover { background: #2d323c; }
+  button.primary { background: var(--accent); color: #1a1300; font-weight: 600; }
+  button.primary:hover { background: var(--accent2); }
+  button:disabled { opacity: .5; cursor: default; }
+  select { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 8px; padding: 7px 10px; max-width: 100%; }
+  header { display: flex; align-items: center; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 19px; margin: 0; font-weight: 650; letter-spacing: .2px; }
+  header .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
+  header .spacer { flex: 1; }
+  header .muted { color: var(--muted); font-size: 13px; }
+  header .user { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  header .user img { width: 26px; height: 26px; border-radius: 50%; }
+  header .user button { padding: 5px 10px; font-size: 12px; }
+  main { padding: 24px; max-width: 1400px; margin: 0 auto; }
+  .muted { color: var(--muted); }
+  .empty { text-align: center; padding: 80px 20px; color: var(--muted); }
+  .empty .big { font-size: 42px; margin-bottom: 8px; }
+
+  /* grid */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 22px; }
+  .card { background: var(--panel); border-radius: 12px; overflow: hidden; transition: transform .12s, box-shadow .12s;
+    display: flex; flex-direction: column; }
+  .card:hover { transform: translateY(-3px); box-shadow: 0 10px 30px #0008; }
+  .poster { aspect-ratio: 2/3; background: #2a2e36 center/cover no-repeat; position: relative; }
+  .poster .ph { position: absolute; inset: 0; display: grid; place-items: center; padding: 14px; text-align: center;
+    color: var(--muted); font-weight: 600; }
+  .poster .badge { position: absolute; top: 8px; left: 8px; background: #000b; border-radius: 6px; padding: 2px 8px;
+    font-size: 12px; }
+  .poster .badge.live { background: var(--accent); color: #1a1300; font-weight: 700; }
+  .poster .playov { position: absolute; inset: 0; display: grid; place-items: center; opacity: 0; transition: opacity .15s;
+    background: #0006; font-size: 54px; }
+  .card:hover .playov { opacity: 1; }
+  .card .meta { padding: 10px 12px 12px; }
+  .card .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .s { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar { height: 5px; background: #2d323c; border-radius: 3px; overflow: hidden; margin: 8px 0 6px; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .card .stats { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+
+  /* detail / player */
+  .back { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); margin-bottom: 14px; }
+  .back:hover { color: var(--text); }
+  .detail { display: grid; grid-template-columns: 200px 1fr; gap: 24px; }
+  .detail .poster { border-radius: 10px; }
+  @media (max-width: 700px) { .detail { grid-template-columns: 1fr; } .detail .poster { display: none; } main { padding: 14px; } }
+  .detail h2 { margin: 0 0 2px; font-size: 26px; }
+  .files { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .file { background: var(--panel); border: 1px solid transparent; border-radius: 10px; padding: 10px 12px; cursor: pointer; }
+  .file:hover { border-color: var(--line); }
+  .file.sel { border-color: var(--accent); }
+  .file .fn { font-size: 14px; word-break: break-all; }
+  .file .fs { font-size: 12px; color: var(--muted); display: flex; gap: 14px; flex-wrap: wrap; }
+  .map { display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin: 6px 0 4px; background: #2d323c; }
+  .map i { flex: 1; }
+  .map i.y { background: var(--accent); }
+  .opts { display: flex; gap: 14px; flex-wrap: wrap; align-items: end; margin-top: 16px; }
+  .opts label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  .ready { margin-top: 14px; padding: 10px 14px; border-radius: 10px; background: var(--panel); font-size: 14px; }
+  .ready.good { border-left: 3px solid var(--ok); }
+  .ready.wait { border-left: 3px solid var(--accent); }
+  .actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  .err { color: var(--bad); margin-top: 10px; white-space: pre-wrap; }
+
+  .player { position: relative; background: #000; border-radius: 12px; overflow: hidden; margin-bottom: 18px;
+    aspect-ratio: 16/9; max-height: 78vh; width: 100%; }
+  .player video { width: 100%; height: 100%; display: block; background: #000; }
+  .player video::cue { background: #000a; font-size: 1.05em; }
+  .overlay { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; text-align: center; }
+  .overlay .box { background: #000a; padding: 14px 20px; border-radius: 10px; max-width: 80%; }
+  .spin { width: 34px; height: 34px; border: 3px solid #fff3; border-top-color: var(--accent); border-radius: 50%;
+    animation: sp 0.9s linear infinite; margin: 0 auto 8px; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  .controls { position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 14px 10px;
+    background: linear-gradient(transparent, #000000e6); text-shadow: 0 1px 2px #000; transition: opacity .25s; }
+  .player.idle .controls { opacity: 0; }
+  .player.idle { cursor: none; }
+  .tl { position: relative; height: 18px; cursor: pointer; }
+  .tl .track { position: absolute; left: 0; right: 0; top: 7px; height: 4px; background: #ffffff26; border-radius: 2px; overflow: hidden; }
+  .tl:hover .track { top: 6px; height: 6px; }
+  .tl .dl { position: absolute; top: 0; bottom: 0; display: flex; left: 0; right: 0; }
+  .tl .dl i { flex: 1; }
+  .tl .dl i.y { background: #ffffff40; }
+  .tl .rd { position: absolute; top: 0; bottom: 0; background: #e5a00d88; }
+  .tl .pl { position: absolute; top: 0; bottom: 0; left: 0; background: var(--accent); }
+  .tl .knob { position: absolute; top: 3px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%;
+    background: var(--accent2); box-shadow: 0 0 6px #000; }
+  .tl .tip { position: absolute; bottom: 20px; transform: translateX(-50%); background: #000d; padding: 2px 7px;
+    border-radius: 5px; font-size: 12px; white-space: nowrap; display: none; }
+  .tl:hover .tip { display: block; }
+  .crow { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+  .crow button { background: transparent; padding: 5px 7px; display: grid; place-items: center; color: #fff; }
+  .crow button svg { filter: drop-shadow(0 1px 2px #000); }
+  .crow button:hover { background: #ffffff1a; }
+  .crow .time { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .crow .sp { flex: 1; }
+  .crow input[type=range] { width: 90px; accent-color: var(--accent); }
+  .pill { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: #ffffff1f; color: #ddd; }
+  .linkbox { margin-top: 12px; background: var(--panel); padding: 12px; border-radius: 10px; font-size: 13px; }
+  .linkbox code { display: block; word-break: break-all; color: var(--accent2); margin: 6px 0; }
+</style>
+</head>
+<body>
+<header>
+  <a href="#/" style="display:flex;align-items:center;gap:10px"><span class="dot"></span><h1>Plex Sequential Streaming</h1></a>
+  <span class="spacer"></span>
+  <span class="muted" id="hdr"></span>
+  <span class="user" id="user"></span>
+</header>
+<main id="app"></main>
+
+<script src="/static/hls.min.js"></script>
+<script>
+"use strict";
+const ICON = {
+  play: '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>',
+  back: '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/><text x="12" y="16.5" font-size="7" text-anchor="middle" fill="currentColor" font-family="sans-serif">10</text></svg>',
+  fwd: '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/><text x="12" y="16.5" font-size="7" text-anchor="middle" fill="currentColor" font-family="sans-serif">30</text></svg>',
+  vol: '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>',
+  mute: '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/></svg>',
+  fs: '<svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>',
+};
+const $ = (s, el = document) => el.querySelector(s);
+const app = $("#app");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtBytes = b => { if (!b) return "0 B"; const u = ["B","KB","MB","GB","TB"]; const i = Math.min(4, Math.floor(Math.log(b)/Math.log(1024))); return (b/1024**i).toFixed(i>1?1:0)+" "+u[i]; };
+const fmtSpeed = b => fmtBytes(b) + "/s";
+const fmtTime = s => { if (!isFinite(s) || s < 0) s = 0; s = Math.floor(s); const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60;
+  return (h ? h+":"+String(m).padStart(2,"0") : m) + ":" + String(x).padStart(2,"0"); };
+const fmtDur = s => { if (s == null || !isFinite(s)) return "∞"; if (s < 60) return Math.ceil(s)+"s"; if (s < 3600) return Math.ceil(s/60)+" min";
+  return Math.floor(s/3600)+"h "+Math.round(s%3600/60)+"m"; };
+const langName = l => { if (!l || l === "und") return ""; try { return new Intl.DisplayNames(["en"], {type:"language"}).of(l.length===3 ? ({eng:"en",jpn:"ja",spa:"es",fre:"fr",fra:"fr",ger:"de",deu:"de",ita:"it",por:"pt",rus:"ru",chi:"zh",zho:"zh",kor:"ko",ara:"ar",hin:"hi",dut:"nl",nld:"nl",pol:"pl",swe:"sv",nor:"no",dan:"da",fin:"fi",tur:"tr",tha:"th",vie:"vi",ind:"id",heb:"he",cze:"cs",ces:"cs",hun:"hu",gre:"el",ell:"el",ukr:"uk",may:"ms",msa:"ms"}[l]||l) : l) || l; } catch { return l; } };
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (r.status === 401) { location.replace("/login"); throw new Error("Not signed in"); }
+  const ct = r.headers.get("content-type") || "";
+  const body = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((body && body.error) || body || ("HTTP " + r.status));
+  return body;
+}
+
+let pollTimer = null, cleanup = null;
+function stopAll() { clearTimeout(pollTimer); pollTimer = null; if (cleanup) { cleanup(); cleanup = null; } }
+
+window.addEventListener("hashchange", route);
+route();
+api("/api/me").then(u => {
+  $("#user").innerHTML = `${u.thumb ? `<img src="${esc(u.thumb)}" alt="">` : ""}<span>${esc(u.name)}</span><button id="logout">Sign out</button>`;
+  $("#logout").onclick = async () => { await fetch("/auth/logout", { method: "POST" }); location.replace("/login"); };
+}).catch(() => {});
+
+function route() {
+  stopAll();
+  const m = location.hash.match(/^#\/play\/([0-9a-f]+)/);
+  if (m) showDetail(m[1]); else showList();
+}
+
+/* ---------------- list ---------------- */
+async function showList() {
+  $("#hdr").textContent = "";
+  app.innerHTML = `<div class="empty"><div class="spin"></div></div>`;
+  const tick = async () => {
+    try {
+      const items = await api("/api/items");
+      renderList(items);
+      const total = items.reduce((a, i) => a + (i.progress < 1 ? i.dlspeed : 0), 0);
+      $("#hdr").textContent = items.length ? `${items.length} item${items.length>1?"s":""} · ↓ ${fmtSpeed(total)}` : "";
+    } catch (e) {
+      app.innerHTML = `<div class="empty"><div class="big">⚠️</div>${esc(e.message)}</div>`;
+    }
+    pollTimer = setTimeout(tick, 3000);
+  };
+  tick();
+}
+
+function renderList(items) {
+  if (!items.length) {
+    app.innerHTML = `<div class="empty"><div class="big">🍿</div>Nothing downloading right now.<br>
+      <span class="muted">Add something to your Plex Watchlist and it'll show up here.</span></div>`;
+    return;
+  }
+  app.innerHTML = `<div class="grid">${items.map(i => `
+    <a class="card" href="#/play/${i.hash}">
+      <div class="poster" style="${i.poster ? `background-image:url('${esc(i.poster)}')` : ""}">
+        ${i.poster ? "" : `<div class="ph">${esc(i.title)}</div>`}
+        ${i.playing ? `<span class="badge live">▶ Playing</span>` : i.progress >= 1 ? `<span class="badge">Importing</span>` : ""}
+        <div class="playov">▶</div>
+      </div>
+      <div class="meta">
+        <div class="t" title="${esc(i.title)}">${esc(i.title)}</div>
+        <div class="s" title="${esc(i.name)}">${esc(i.subtitle || i.name)}</div>
+        <div class="bar"><i style="width:${(i.progress*100).toFixed(1)}%"></i></div>
+        <div class="stats"><span>${(i.progress*100).toFixed(1)}%${i.progress < 1 ? " · " + fmtSpeed(i.dlspeed) : ""}</span>
+          <span>${i.progress < 1 ? (i.eta != null ? fmtDur(i.eta) + " left" : stateLabel(i.state)) : "done"}</span></div>
+      </div>
+    </a>`).join("")}</div>`;
+}
+
+function stateLabel(s) {
+  return ({stalledDL:"stalled", metaDL:"getting metadata", pausedDL:"paused", stoppedDL:"paused", queuedDL:"queued",
+    checkingDL:"checking", forcedDL:"forced"}[s]) || s || "";
+}
+
+/* ---------------- detail + player ---------------- */
+async function showDetail(hash) {
+  app.innerHTML = `<div class="empty"><div class="spin"></div></div>`;
+  let item;
+  try { item = await api(`/api/items/${hash}`); }
+  catch (e) { app.innerHTML = `<a class="back" href="#/">← Back</a><div class="err">${esc(e.message)}</div>`; return; }
+
+  const st = {
+    hash, item, fileIdx: null, probe: null, audio: 0, sub: null,
+    sid: null, offset: 0, hls: null, readyDur: 0, playing: false, subCues: new Set(), subTrack: null,
+    restarting: false, lastSave: 0,
+  };
+
+  app.innerHTML = `
+    <a class="back" href="#/">← All downloads</a>
+    <div id="playerWrap"></div>
+    <div class="detail">
+      <div class="poster" style="${item.poster ? `background-image:url('${esc(item.poster)}')` : ""}">${item.poster ? "" : `<div class="ph">${esc(item.title)}</div>`}</div>
+      <div>
+        <h2>${esc(item.title)}</h2>
+        <div class="muted">${esc(item.subtitle)} ${item.subtitle ? "·" : ""} <span id="dstat"></span></div>
+        <div class="files" id="files"></div>
+        <div id="opts"></div>
+      </div>
+    </div>`;
+
+  const renderStat = () => {
+    const it = st.item;
+    $("#dstat").textContent = it.progress >= 1 ? "Download complete" :
+      `${(it.progress*100).toFixed(1)}% · ${fmtSpeed(it.dlspeed)} · ${it.eta != null ? fmtDur(it.eta) + " left" : stateLabel(it.state)}`;
+  };
+  const renderFiles = () => {
+    const files = st.item.files;
+    $("#files").innerHTML = files.map(f => `
+      <div class="file ${f.index === st.fileIdx ? "sel" : ""}" data-idx="${f.index}">
+        <div class="fn">${esc(f.name)}</div>
+        <div class="map">${f.map.map(v => `<i class="${v ? "y" : ""}"></i>`).join("")}</div>
+        <div class="fs"><span>${fmtBytes(f.size)}</span><span>${(f.progress*100).toFixed(1)}% downloaded</span>
+          <span>playable from start: ${fmtBytes(f.head_bytes)}</span>${f.priority === 0 ? "<span>(skipped)</span>" : ""}</div>
+      </div>`).join("");
+    for (const el of document.querySelectorAll(".file")) el.onclick = () => selectFile(+el.dataset.idx);
+  };
+  renderStat(); renderFiles();
+
+  // refresh download progress while on this page
+  const refresh = async () => {
+    try {
+      st.item = await api(`/api/items/${hash}`);
+      renderStat();
+      if (!st.sid || st.item.files.length > 1) renderFiles();
+      updateReadiness();
+      drawTimeline();
+    } catch {}
+    if (st.sid) api(`/api/sessions/${st.sid}`).catch(() => {});
+    pollTimer = setTimeout(refresh, 3000);
+  };
+  pollTimer = setTimeout(refresh, 3000);
+
+  cleanup = () => {
+    if (st.hls) st.hls.destroy();
+    if (st.sid) fetch(`/api/sessions/${st.sid}`, { method: "DELETE", keepalive: true });
+    document.removeEventListener("keydown", onKey);
+  };
+  window.addEventListener("pagehide", () => { if (st.sid) fetch(`/api/sessions/${st.sid}`, { method: "DELETE", keepalive: true }); }, { once: true });
+
+  if (item.files.length === 1) selectFile(item.files[0].index);
+  else if (!item.files.length) $("#opts").innerHTML = `<div class="err">No video files in this torrent.</div>`;
+
+  const curFile = () => st.item.files.find(f => f.index === st.fileIdx);
+
+  async function selectFile(idx) {
+    if (st.fileIdx === idx && st.probe) return;
+    if (st.sid) await stopSession();
+    st.fileIdx = idx; st.probe = null;
+    renderFiles();
+    const opts = $("#opts");
+    opts.innerHTML = `<div class="ready"><div class="spin" style="margin:0 0 6px"></div>
+      Switching the torrent to streaming mode and reading the file's header…<br>
+      <span class="muted">This needs the first and last pieces of the file; usually a few seconds.</span></div>`;
+    try {
+      await api(`/api/items/${hash}/files/${idx}/prepare`, { method: "POST" });
+      st.probe = await api(`/api/items/${hash}/files/${idx}/probe`);
+    } catch (e) {
+      opts.innerHTML = `<div class="err">${esc(e.message)}</div><div class="actions"><button id="retry">Try again</button></div>`;
+      $("#retry").onclick = () => { st.fileIdx = null; selectFile(idx); };
+      return;
+    }
+    const p = st.probe;
+    const defA = p.audio.find(a => a.default) || p.audio[0];
+    st.audio = defA ? defA.n : 0;
+    const textSubs = p.subs.filter(s => s.text);
+    const defS = textSubs.find(s => s.forced) || textSubs.find(s => s.default) ||
+      (defA && defA.lang && !["eng", "en"].includes(defA.lang) ? textSubs.find(s => ["eng","en"].includes(s.lang)) : null);
+    st.sub = defS ? defS.n : null;
+    const saved = +localStorage.getItem(`pss:${hash}:${idx}`) || 0;
+    const aLabel = a => [langName(a.lang), a.title, a.codec && a.codec.toUpperCase(), a.channels ? a.channels + "ch" : ""].filter(Boolean).join(" · ") || `Track ${a.n+1}`;
+    const sLabel = s => [langName(s.lang), s.title, s.forced ? "forced" : ""].filter(Boolean).join(" · ") || (s.external ? "External" : `Track ${s.n+1}`);
+    opts.innerHTML = `
+      <div class="opts">
+        ${p.audio.length > 1 ? `<label>Audio<select id="selA">${p.audio.map(a => `<option value="${a.n}" ${a.n===st.audio?"selected":""}>${esc(aLabel(a))}</option>`).join("")}</select></label>` : ""}
+        <label>Subtitles<select id="selS"><option value="">Off</option>${p.subs.map(s => `<option value="${esc(s.n)}" ${s.n===st.sub?"selected":""} ${s.text?"":"disabled"}>${esc(sLabel(s))}${s.external?" (file)":""}${s.text?"":" (image subs: use VLC)"}</option>`).join("")}</select></label>
+      </div>
+      <div class="ready" id="ready"></div>
+      <div class="actions">
+        <button class="primary" id="play">▶ Play${saved > 30 ? " from start" : ""}</button>
+        ${saved > 30 ? `<button class="primary" id="resume">▶ Resume at ${fmtTime(saved)}</button>` : ""}
+        <button id="vlc">Open in VLC / other player</button>
+      </div>
+      <div class="muted" style="margin-top:10px;font-size:13px">${fmtTime(p.duration)} · ${p.video.width}×${p.video.height} ${esc((p.video.codec||"").toUpperCase())}
+        · ${p.direct_video ? "video plays as-is" : "video will be converted to H.264 on the fly"}</div>
+      <div id="links"></div>`;
+    const selA = $("#selA"), selS = $("#selS");
+    if (selA) selA.onchange = () => { st.audio = +selA.value; if (st.sid) restartAt(currentMediaTime()); };
+    selS.onchange = () => { st.sub = selS.value === "" ? null : (selS.value.startsWith("ext:") ? selS.value : +selS.value); if (st.sid) restartAt(currentMediaTime()); };
+    $("#play").onclick = () => startPlayback(0);
+    if ($("#resume")) $("#resume").onclick = () => startPlayback(saved);
+    $("#vlc").onclick = showLinks;
+    updateReadiness();
+  }
+
+  async function showLinks() {
+    const l = await api(`/api/items/${hash}/files/${st.fileIdx}/links`);
+    $("#links").innerHTML = `<div class="linkbox">
+      Stream link (works in VLC, mpv, Infuse, etc. Waits for pieces as they download; supports subtitles &amp; every codec):
+      <code>${esc(l.raw)}</code>
+      <div class="actions" style="margin-top:6px">
+        <button id="cp">Copy link</button>
+        <a href="${esc(l.m3u)}"><button>Download .m3u (opens in VLC)</button></a>
+        <a href="vlc://${esc(l.raw)}"><button>vlc:// (mobile)</button></a>
+      </div></div>`;
+    $("#cp").onclick = async () => { try { await navigator.clipboard.writeText(l.raw); $("#cp").textContent = "Copied ✓"; } catch { prompt("Copy this link:", l.raw); } };
+  }
+
+  function updateReadiness() {
+    const el = $("#ready"); const f = curFile();
+    if (!el || !f || !st.probe) return;
+    const dur = st.probe.duration;
+    if (f.progress >= 1 || f.head_bytes >= f.size) { el.className = "ready good"; el.textContent = "✓ Fully downloaded: plays smoothly."; return; }
+    const speed = st.item.dlspeed || 0;
+    const remaining = f.size - f.head_bytes;
+    const playableSec = dur * f.head_bytes / f.size;
+    if (!speed) { el.className = "ready wait"; el.innerHTML = `About <b>${fmtTime(playableSec)}</b> is playable right now. The torrent isn't downloading at the moment (${esc(stateLabel(st.item.state))}).`; return; }
+    const finishIn = remaining / speed;
+    const need = Math.max(0, finishIn - dur);
+    if (need <= 0) { el.className = "ready good"; el.innerHTML = `✓ Downloading faster than playback (${fmtSpeed(speed)}). <b>Safe to start now.</b> ${fmtTime(playableSec)} already buffered.`; }
+    else { el.className = "ready wait"; el.innerHTML = `Download is slower than playback. Start in about <b>${fmtDur(need)}</b> to watch without pausing, or start now and it'll wait for the download if it catches up. ${fmtTime(playableSec)} buffered so far.`; }
+  }
+
+  /* ---------- playback ---------- */
+  function buildPlayer() {
+    $("#playerWrap").innerHTML = `
+      <div class="player" id="player">
+        <video id="vid" playsinline></video>
+        <div class="overlay" id="ov"></div>
+        <div class="controls">
+          <div class="tl" id="tl">
+            <div class="track"><div class="dl" id="tlDl"></div><div class="rd" id="tlRd"></div><div class="pl" id="tlPl"></div></div>
+            <div class="knob" id="tlKnob"></div><div class="tip" id="tlTip"></div>
+          </div>
+          <div class="crow">
+            <button id="bPlay" title="Play/Pause (space)">${ICON.pause}</button>
+            <button id="bBack" title="Back 10s (←)">${ICON.back}</button>
+            <button id="bFwd" title="Forward 30s (→)">${ICON.fwd}</button>
+            <span class="time" id="tTime">0:00 / 0:00</span>
+            <span class="pill" id="pMode"></span>
+            <span class="sp"></span>
+            <button id="bMute" title="Mute (m)">${ICON.vol}</button><input type="range" id="vol" min="0" max="1" step="0.05" value="1">
+            <button id="bFs" title="Fullscreen (f)">${ICON.fs}</button>
+          </div>
+        </div>
+      </div>`;
+    const v = $("#vid"), player = $("#player");
+    v.volume = +(localStorage.getItem("pss:vol") ?? 1); $("#vol").value = v.volume;
+    $("#bPlay").onclick = () => v.paused ? v.play() : v.pause();
+    v.onclick = () => v.paused ? v.play() : v.pause();
+    v.ondblclick = toggleFs;
+    $("#bFs").onclick = toggleFs;
+    $("#bBack").onclick = () => seekTo(currentMediaTime() - 10);
+    $("#bFwd").onclick = () => seekTo(currentMediaTime() + 30);
+    $("#bMute").onclick = () => { v.muted = !v.muted; $("#bMute").innerHTML = v.muted ? ICON.mute : ICON.vol; };
+    $("#vol").oninput = e => { v.volume = +e.target.value; v.muted = false; localStorage.setItem("pss:vol", v.volume); };
+    v.onplay = () => $("#bPlay").innerHTML = ICON.pause;
+    v.onpause = () => $("#bPlay").innerHTML = ICON.play;
+    v.onwaiting = () => { if (!st.restarting) overlay(`Waiting for the download to catch up…`, true); };
+    v.onplaying = () => overlay("");
+    v.ontimeupdate = () => { drawTimeline(); savePos(); };
+    let idleT; const wake = () => { player.classList.remove("idle"); clearTimeout(idleT); idleT = setTimeout(() => { if (!v.paused) player.classList.add("idle"); }, 2500); };
+    player.onmousemove = wake; player.ontouchstart = wake; wake();
+
+    const tl = $("#tl");
+    const tAt = e => { const r = tl.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * st.probe.duration; };
+    tl.onmousemove = e => { const t = tAt(e); const tip = $("#tlTip"); tip.style.left = (t / st.probe.duration * 100) + "%";
+      tip.textContent = fmtTime(t) + (t > st.offset + st.readyDur || t < st.offset ? (t <= dlTime() ? "  (jump)" : "  (not downloaded yet)") : ""); };
+    tl.onclick = e => seekTo(tAt(e));
+    document.addEventListener("keydown", onKey);
+  }
+
+  function onKey(e) {
+    const v = $("#vid"); if (!v || e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
+    if (e.key === " " || e.key === "k") { e.preventDefault(); v.paused ? v.play() : v.pause(); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); seekTo(currentMediaTime() - 10); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); seekTo(currentMediaTime() + 30); }
+    else if (e.key === "f") toggleFs();
+    else if (e.key === "m") $("#bMute").click();
+  }
+  function toggleFs() { const p = $("#player"); if (document.fullscreenElement) document.exitFullscreen(); else (p.requestFullscreen || p.webkitRequestFullscreen).call(p); }
+  function overlay(msg, spin) { const o = $("#ov"); if (!o) return; o.innerHTML = msg ? `<div class="box">${spin ? '<div class="spin"></div>' : ""}${msg}</div>` : ""; }
+  function currentMediaTime() { const v = $("#vid"); return st.offset + (v ? v.currentTime : 0); }
+  function dlTime() { const f = curFile(); return f && st.probe ? st.probe.duration * Math.min(1, f.head_bytes / f.size) : 0; }
+
+  function savePos() {
+    if (Date.now() - st.lastSave < 5000 || !st.sid || st.restarting) return;
+    st.lastSave = Date.now();
+    const t = currentMediaTime();
+    if (st.probe && t > st.probe.duration - 120) localStorage.removeItem(`pss:${hash}:${st.fileIdx}`);
+    else localStorage.setItem(`pss:${hash}:${st.fileIdx}`, Math.floor(t));
+  }
+
+  function drawTimeline() {
+    if (!$("#tl") || !st.probe) return;
+    const D = st.probe.duration || 1, f = curFile();
+    if (f) {
+      const dl = $("#tlDl"); const html = f.map.map(x => `<i class="${x ? "y" : ""}"></i>`).join("");
+      if (dl.dataset.k !== html) { dl.innerHTML = html; dl.dataset.k = html; }
+    }
+    const rd = $("#tlRd"); rd.style.left = (st.offset / D * 100) + "%"; rd.style.width = (st.readyDur / D * 100) + "%";
+    const cur = currentMediaTime();
+    $("#tlPl").style.width = (cur / D * 100) + "%";
+    $("#tlKnob").style.left = (cur / D * 100) + "%";
+    $("#tTime").textContent = `${fmtTime(cur)} / ${fmtTime(D)}`;
+  }
+
+  async function startPlayback(t) {
+    if (!$("#player")) buildPlayer();
+    $("#player").scrollIntoView({ behavior: "smooth", block: "start" });
+    await restartAt(t);
+  }
+
+  function seekTo(t) {
+    if (!st.probe) return;
+    t = Math.max(0, Math.min(st.probe.duration - 1, t));
+    const v = $("#vid");
+    if (st.sid && t >= st.offset && t <= st.offset + st.readyDur - 1) { v.currentTime = t - st.offset; drawTimeline(); return; }
+    restartAt(t);
+  }
+
+  async function stopSession() {
+    if (st.hls) { st.hls.destroy(); st.hls = null; }
+    if (st.sid) { const s = st.sid; st.sid = null; await api(`/api/sessions/${s}`, { method: "DELETE" }).catch(() => {}); }
+  }
+
+  async function restartAt(t) {
+    st.restarting = true;
+    const v = $("#vid");
+    const old = st.sid;
+    if (st.hls) { st.hls.destroy(); st.hls = null; }
+    v.removeAttribute("src"); v.load();
+    clearSubs();
+    st.offset = t; st.readyDur = 0; drawTimeline();
+    overlay(t > dlTime() + 5 ? `Jumping to ${fmtTime(t)}. That part isn't downloaded yet, so this waits for it…` : `Starting at ${fmtTime(t)}…`, true);
+    let s;
+    try {
+      s = await api("/api/sessions", { method: "POST", body: JSON.stringify({ hash, index: st.fileIdx, start: t, audio: st.audio, sub: st.sub, replace: old }) });
+    } catch (e) { overlay(`⚠️ ${esc(e.message)}`); st.restarting = false; return; }
+    st.sid = s.sid;
+    $("#pMode").textContent = { copy: "direct", vaapi: "converting (GPU)", x264: "converting (CPU)" }[s.video_mode] || s.video_mode;
+    // wait for first segment
+    const mySid = s.sid;
+    while (!s.ready) {
+      if (st.sid !== mySid) return;           // superseded by another seek
+      if (s.error) { overlay(`⚠️ ${esc(s.error)}`); st.restarting = false; return; }
+      await new Promise(r => setTimeout(r, 700));
+      try { s = await api(`/api/sessions/${mySid}`); } catch (e) { overlay(`⚠️ ${esc(e.message)}`); st.restarting = false; return; }
+    }
+    st.offset = s.offset;
+    attach(mySid, s);
+  }
+
+  function attach(sid, s) {
+    const v = $("#vid");
+    const src = `/hls/${sid}/index.m3u8`;
+    if (window.Hls && Hls.isSupported()) {
+      const hls = new Hls({
+        startPosition: 0, maxBufferLength: 60, maxMaxBufferLength: 180,
+        liveSyncDurationCount: 1e6, liveMaxLatencyDurationCount: Infinity, liveDurationInfinity: false,
+        manifestLoadingMaxRetry: 30, levelLoadingMaxRetry: 30, fragLoadingMaxRetry: 30,
+        fragLoadingRetryDelay: 1000, levelLoadingRetryDelay: 1000,
+      });
+      st.hls = hls;
+      hls.on(Hls.Events.LEVEL_UPDATED, (_, d) => { st.readyDur = d.details.totalduration || 0; drawTimeline(); });
+      hls.on(Hls.Events.ERROR, (_, d) => {
+        if (!d.fatal) return;
+        if (d.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+        else { overlay(`⚠️ Stream error (${esc(d.details)}). <br>Click the timeline to retry.`); }
+      });
+      hls.loadSource(src); hls.attachMedia(v);
+    } else if (v.canPlayType("application/vnd.apple.mpegurl")) {
+      v.src = src;
+      v.addEventListener("progress", () => { try { st.readyDur = v.seekable.length ? v.seekable.end(v.seekable.length - 1) : 0; } catch {} });
+    } else { overlay("This browser can't play HLS. Use the VLC link instead."); return; }
+    v.play().catch(() => overlay("Click to play"));
+    st.restarting = false;
+    overlay("");
+    if (s.has_subs) startSubs(sid);
+  }
+
+  /* ---------- subtitles (side-channel WebVTT with source timestamps) ---------- */
+  function clearSubs() {
+    const v = $("#vid"); st.subCues = new Set();
+    if (st.subTrack) { st.subTrack.mode = "disabled"; }
+    st.subTrack = v.addTextTrack("subtitles", "Subtitles", "en"); st.subTrack.mode = "showing";
+    if (st.subTimer) clearTimeout(st.subTimer);
+  }
+  function parseVtt(txt) {
+    const cues = []; const re = /(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})\s*-->\s*(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})[^\n]*\n([\s\S]*?)(?:\n\n|\n*$)/g;
+    const ts = (h, m, s, ms) => (+h || 0) * 3600 + +m * 60 + +s + +ms / 1000;
+    let m; while ((m = re.exec(txt))) cues.push([ts(m[1], m[2], m[3], m[4]), ts(m[5], m[6], m[7], m[8]), m[9].trim()]);
+    return cues;
+  }
+  function startSubs(sid) {
+    const base = st.offset + (st.probe.start_time || 0);   // source timestamp at currentTime 0
+    const pull = async () => {
+      if (st.sid !== sid) return;
+      try {
+        const r = await fetch(`/hls/${sid}/subs.vtt`, { cache: "no-store" });
+        if (r.ok) for (const [a, b, text] of parseVtt(await r.text())) {
+          const k = a + "|" + text; if (st.subCues.has(k)) continue; st.subCues.add(k);
+          try { st.subTrack.addCue(new VTTCue(a - base, b - base, text.replace(/<[^>]+>/g, ""))); } catch {}
+        }
+      } catch {}
+      st.subTimer = setTimeout(pull, 4000);
+    };
+    pull();
+  }
+}
+</script>
+</body>
+</html>
